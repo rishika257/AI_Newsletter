@@ -1,7 +1,7 @@
 
   "use client";
 
-  import { useState, useEffect, useRef } from "react";
+  import { useState, useEffect, useRef, type ReactNode } from "react";
 
   type EvaluationResult = {
     hallucinationScore: number;
@@ -170,8 +170,83 @@
       return { bar: "#ef4444", text: "#dc2626", bg: "rgba(239,68,68,0.08)" };
     };
 
+    const isImageUrl = (url: string) => {
+      return /^https?:\/\/\S+\.(png|jpe?g|gif|webp|avif|svg)(\?\S*)?$/i.test(url.trim());
+    };
+
+    const renderMarkdownImages = (text: string) => {
+      const imageMdRegex = /!\[([^\]]*)\]\(([^)]+)\)/g;
+      const nodes: ReactNode[] = [];
+      let lastIndex = 0;
+      let match: RegExpExecArray | null;
+
+      while ((match = imageMdRegex.exec(text)) !== null) {
+        if (match.index > lastIndex) {
+          nodes.push(text.slice(lastIndex, match.index));
+        }
+
+        const alt = match[1] || "Newsletter image";
+        const src = match[2];
+
+        nodes.push(
+          <img
+            key={`img-${match.index}-${src}`}
+            src={src}
+            alt={alt}
+            style={{ width: "100%", maxWidth: "100%", borderRadius: "1rem", margin: "1rem 0", objectFit: "cover" }}
+          />
+        );
+        lastIndex = imageMdRegex.lastIndex;
+      }
+
+      if (lastIndex < text.length) {
+        nodes.push(text.slice(lastIndex));
+      }
+
+      return nodes.length > 0 ? nodes : null;
+    };
+
     const formatNewsletter = (text: string) => {
       return text.split("\n\n").filter(Boolean).map((block, i) => {
+        const lines = block.split("\n").map((line) => line.trim()).filter(Boolean);
+        const isOnlyImageLines = lines.length > 0 && lines.every((line) => isImageUrl(line) || /!\[.*\]\(.*\)/.test(line));
+        const imageNodes = renderMarkdownImages(block);
+
+        if (isOnlyImageLines) {
+          return (
+            <div key={i} style={{ marginBottom: "1.75rem" }}>
+              {lines.map((line, j) => {
+                const mdMatch = line.match(/!\[([^\]]*)\]\(([^)]+)\)/);
+                if (mdMatch) {
+                  return (
+                    <img
+                      key={j}
+                      src={mdMatch[2]}
+                      alt={mdMatch[1] || "Newsletter image"}
+                      style={{ width: "100%", maxWidth: "100%", borderRadius: "1rem", margin: "1rem 0", objectFit: "cover" }}
+                    />
+                  );
+                }
+                return (
+                  <img
+                    key={j}
+                    src={line}
+                    alt="Newsletter image"
+                    style={{ width: "100%", maxWidth: "100%", borderRadius: "1rem", margin: "1rem 0", objectFit: "cover" }}
+                  />
+                );
+              })}
+            </div>
+          );
+        }
+
+        if (imageNodes) {
+          return (
+            <div key={i} style={{ marginBottom: "1.75rem", fontSize: "0.875rem", color: "rgba(245,240,232,0.75)", lineHeight: 1.85 }}>
+              {imageNodes}
+            </div>
+          );
+        }
         if (block.startsWith("AI Newsletter")) {
           return (
             <div key={i} style={{ marginBottom: "2rem", paddingBottom: "1.5rem", borderBottom: "1px solid rgba(255,255,255,0.08)" }}>

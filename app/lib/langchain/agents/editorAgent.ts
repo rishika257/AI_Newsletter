@@ -1,878 +1,3 @@
-// import { llm } from "../llm";
-// import { checkHallucination } from "../evaluator";
-// import { NewsletterState } from "./types";
-
-// export async function editorAgent(drafts: string[], allDocs: any[]): Promise<{
-//   newsletter: string;
-//   score: number;
-//   label: string;
-//   flaggedClaims: string[];
-// }> {
-//   console.log(`[EditorAgent] Merging ${drafts.length} agent drafts...`);
-
-//   const combined = drafts.join("\n\n");
-//   const context = allDocs.map((d: any) => d.pageContent).join("\n\n---\n\n");
-
-//   const response = await llm.invoke([
-//     {
-//       role: "system",
-//       content: `You are an editor merging multiple newsletter sections into one cohesive newsletter.
-// - Start with: AI Newsletter – ${new Date().toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" })}
-// - Merge sections smoothly, remove duplicates
-// - Keep all headings, keep all facts exactly as written
-// - No markdown, no **, no ##
-// - Do NOT add any new facts not present in the drafts`,
-//     },
-//     {
-//       role: "user",
-//       content: `Drafts to merge:\n\n${combined}\n\nMerge into one clean newsletter.`,
-//     },
-//   ]);
-
-//   const newsletter = response.content as string;
-//   const hallucination = await checkHallucination(context, newsletter);
-
-//   return {
-//     newsletter,
-//     score: hallucination.score,
-//     label: hallucination.label,
-//     flaggedClaims: hallucination.flaggedClaims,
-//   };
-// }   
-
-import { checkHallucination } from "../evaluator";
-
-/**
- * EditorAgent
- *
- * Responsibilities:
- * - Assemble the final newsletter (NO rewriting)
- * - Deduplicate identical sections
- * - Add header
- * - Run hallucination check using DRAFTS ONLY (not source docs)
- *
- * NOTE:
- * Writers are already extractive + grounded.
- * Passing allDocs here explodes tokens and adds no safety value.
- */
-
-// export async function editorAgent(
-//   drafts: string[],
-//   _allDocs: any[] // intentionally unused to prevent token explosion
-// ): Promise<{
-//   newsletter: string;
-//   score: number;
-//   label: string;
-//   flaggedClaims: string[];
-// }> {
-//   console.log("[EditorAgent] Assembling final newsletter...");
-
-//   const header = `AI Newsletter – ${new Date().toLocaleDateString("en-US", {
-//     month: "long",
-//     day: "numeric",
-//     year: "numeric",
-//   })}`;
-
-//   // 1️⃣ Strict exact-string deduplication
-//   const uniqueDrafts = Array.from(
-//     new Set(drafts.map(d => d.trim()).filter(Boolean))
-//   );
-
-//   // 2️⃣ Build newsletter (editor NEVER rewrites content)
-//   const newsletter = [header, ...uniqueDrafts].join("\n\n");
-
-//   /**
-//    * 3️⃣ Hallucination check
-//    *
-//    * Grounding source = concatenated drafts only
-//    * Reason:
-//    * - Each draft already came from verified context
-//    * - Editor introduces zero new facts
-//    * - Prevents 12k+ token overflows
-//    */
-//   const groundingSource = uniqueDrafts.join("\n\n");
-
-//   const hallucination = await checkHallucination(
-//     groundingSource,
-//     newsletter
-//   );
-
-//   return {
-//     newsletter,
-//     score: hallucination.score,
-//     label: hallucination.label,
-//     flaggedClaims: hallucination.flaggedClaims,
-//   };
-// }   
-
-
-
-// import { llm } from "../llm";
-
-// export async function editorAgent(
-//   drafts: string[],
-//   allDocs: any[]
-// ): Promise<{
-//   newsletter: string;
-//   score: number;
-//   label: string;
-//   flaggedClaims: string[];
-// }> {
-//   // Filter invalid drafts
-//   const validDrafts = drafts.filter((d) => {
-//     if (!d || d.trim().length < 80) return false;
-//     if (/no information available/i.test(d)) return false;
-//     if (/there is no/i.test(d)) return false;
-//     if (/context does not/i.test(d)) return false;
-//     return true;
-//   });
-
-//   console.log(`[EditorAgent] ${validDrafts.length} valid drafts from ${drafts.length} total`);
-
-//   if (validDrafts.length === 0) {
-//     return {
-//       newsletter: "Insufficient data. Please run /api/ingest to refresh sources.",
-//       score: 0,
-//       label: "error",
-//       flaggedClaims: [],
-//     };
-//   }
-
-//   const date = new Date().toLocaleDateString("en-US", {
-//     month: "long", day: "numeric", year: "numeric",
-//   });
-
-//   // Strip internal agent labels
-//   const cleanedDrafts = validDrafts.map((d) =>
-//     d.replace(/^#\s*(AI_RESEARCH|ENERGY|GEOPOLITICS|INDIA_AI|INDIA_IMPACT_SYNTHESIS)\s*\n?/gim, "").trim()
-//   );
-
-//   // Truncate each draft to max 600 chars before merging
-//   const truncatedDrafts = cleanedDrafts.map((d) => d.slice(0, 600));
-//   const combined = truncatedDrafts.join("\n\n---\n\n");
-
-// //   const response = await llm.invoke([
-// //     {
-// //       role: "user",
-// //       content: `You are a newsletter editor. Rewrite these drafts into a clean newsletter.
-// // Start with: AI Newsletter – ${date}
-// // Rules: rewrite in editorial prose (no verbatim copying), natural headings, no markdown, no **, facts only from drafts.
-// // End with: EVAL:{"score":<0-1>,"label":"grounded"|"partial"|"hallucinated","flaggedClaims":[]}
-
-// // DRAFTS:
-// // ${combined}
-
-// // Write newsletter now:`,
-// //     },
-// //   ]);
-
-
-// const response = await llm.invoke([
-//   {
-//     role: "user",
-//     content: `You are a strict AI auditor.
-
-// TASK 1: Rewrite into a clean newsletter.
-
-// TASK 2: Evaluate grounding STRICTLY:
-// - Every claim must be supported by drafts
-// - If ANY claim is not clearly supported → penalize
-// - Do NOT assume correctness
-// - Be skeptical
-
-// SCORING RULES:
-// - 0.9–1.0 → All claims clearly supported
-// - 0.75–0.89 → Mostly supported, minor drift
-// - 0.5–0.74 → Noticeable unsupported claims
-// - <0.5 → Hallucinated
-
-// OUTPUT FORMAT:
-// Newsletter text...
-
-// EVAL:{"score":<0-1>,"label":"grounded|partial|hallucinated","flaggedClaims":["..."]}
-
-// DRAFTS:
-// ${combined}
-// `,
-//   },
-// ]);
-//   const full = response.content as string;
-
-//   // Parse eval from end of response
-//   const evalIndex = full.lastIndexOf("EVAL:");
-//   let newsletter = full;
-//   let score = 0.85;
-//   let label = "grounded";
-//   let flaggedClaims: string[] = [];
-
-//   if (evalIndex !== -1) {
-//     newsletter = full.slice(0, evalIndex).trim();
-//     try {
-//       const evalRaw = full
-//         .slice(evalIndex + 5)
-//         .trim()
-//         .replace(/```json|```/g, "");
-//       const parsed = JSON.parse(evalRaw);
-//       score = parsed.score ?? 0.85;
-//       label = parsed.label ?? "grounded";
-//       flaggedClaims = parsed.flaggedClaims ?? [];
-//     } catch {
-//       console.warn("[EditorAgent] Could not parse eval JSON — using defaults");
-//     }
-//   }
-
-//   // Remove false positive flags
-//   flaggedClaims = flaggedClaims.filter(
-//     (c) =>
-//       !/AI Newsletter\s*[–-]/i.test(c) &&
-//       !/^https?:\/\//i.test(c.trim()) &&
-//       !/^sources:/i.test(c.trim())
-//   );
-
-//   if (flaggedClaims.length === 0 && label !== "grounded") {
-//     score = Math.max(score, 0.9);
-//     label = "grounded";
-//   }
-
-//   console.log(`[EditorAgent] Score: ${score} | Label: ${label}`);
-//   return { newsletter, score, label, flaggedClaims };
-// }  
-
-
-
-// import { llm } from "../llm";
-
-// export async function editorAgent(
-//   drafts: string[],
-//   allDocs: any[]
-// ): Promise<{
-//   newsletter: string;
-//   score: number;
-//   label: string;
-//   flaggedClaims: string[];
-// }> {
-//   // ✅ Filter invalid drafts
-//   const validDrafts = drafts.filter((d) => {
-//     if (!d || d.trim().length < 80) return false;
-//     if (/no information available/i.test(d)) return false;
-//     if (/there is no/i.test(d)) return false;
-//     if (/context does not/i.test(d)) return false;
-//     return true;
-//   });
-
-//   console.log(
-//     `[EditorAgent] ${validDrafts.length} valid drafts from ${drafts.length} total`
-//   );
-
-//   if (validDrafts.length === 0) {
-//     return {
-//       newsletter:
-//         "Insufficient data. Please run /api/ingest to refresh sources.",
-//       score: 0,
-//       label: "error",
-//       flaggedClaims: [],
-//     };
-//   }
-
-//   const date = new Date().toLocaleDateString("en-US", {
-//     month: "long",
-//     day: "numeric",
-//     year: "numeric",
-//   });
-
-//   // ✅ Clean drafts
-//   const cleanedDrafts = validDrafts.map((d) =>
-//     d
-//       .replace(
-//         /^#\s*(AI_RESEARCH|ENERGY|GEOPOLITICS|INDIA_AI|INDIA_IMPACT_SYNTHESIS)\s*\n?/gim,
-//         ""
-//       )
-//       .trim()
-//   );
-
-//   // ✅ Slightly increase context (better grounding)
-//   const truncatedDrafts = cleanedDrafts.map((d) => d.slice(0, 700));
-//   const combined = truncatedDrafts.join("\n\n---\n\n");
-
-//   // 🔥 STRICT PROMPT (FIXED)
-//   const response = await llm.invoke([
-//     {
-//       role: "user",
-//       content: `You are a strict AI auditor and editor.
-
-// TASK 1:
-// Rewrite the drafts into a clean, professional newsletter.
-
-// - Start with: AI Newsletter – ${date}
-// - Use clear sections
-// - No markdown or symbols like **
-// - Do NOT add new facts
-// - ONLY use information from drafts
-
-// TASK 2:
-// Evaluate grounding STRICTLY.
-
-// RULES:
-// - Every claim must be traceable to drafts
-// - If unsure → penalize
-// - Be skeptical, not optimistic
-
-// SCORING:
-// - 0.9–1.0 → fully grounded
-// - 0.75–0.89 → mostly grounded
-// - 0.5–0.74 → partial
-// - <0.5 → hallucinated
-
-// 🚨 CRITICAL OUTPUT RULE:
-// You MUST end with EXACTLY this format:
-// EVAL:{"score":0.0,"label":"grounded","flaggedClaims":[]}
-
-// - No markdown
-// - No backticks
-// - No explanation after EVAL
-// - JSON must be valid
-
-// DRAFTS:
-// ${combined}
-
-// Now generate the newsletter and evaluation.`,
-//     },
-//   ]);
-
-//   const full = (response.content as string).trim();
-
-//   // 🔥 ROBUST EVAL EXTRACTION
-//   let newsletter = full;
-//   let score = 0.7; // safer default
-//   let label = "partial";
-//   let flaggedClaims: string[] = [];
-
-//   const evalMatch = full.match(/EVAL:\s*(\{[\s\S]*\})/);
-
-//   if (evalMatch) {
-//     newsletter = full.replace(evalMatch[0], "").trim();
-
-//     try {
-//       const parsed = JSON.parse(evalMatch[1]);
-
-//       score = typeof parsed.score === "number" ? parsed.score : 0.7;
-//       label = parsed.label || "partial";
-//       flaggedClaims = Array.isArray(parsed.flaggedClaims)
-//         ? parsed.flaggedClaims
-//         : [];
-//     } catch (err) {
-//       console.warn("[EditorAgent] JSON parse failed, fallback used");
-//     }
-//   } else {
-//     console.warn("[EditorAgent] No EVAL block found — fallback used");
-//   }
-
-//   // ✅ Clean false positives
-//   flaggedClaims = flaggedClaims.filter(
-//     (c) =>
-//       !/AI Newsletter/i.test(c) &&
-//       !/^https?:\/\//i.test(c.trim()) &&
-//       !/^sources:/i.test(c.trim())
-//   );
-
-//   console.log(
-//     `[EditorAgent] Score: ${score} | Label: ${label} | Flags: ${flaggedClaims.length}`
-//   );
-
-//   return { newsletter, score, label, flaggedClaims };
-// }  
-
-
-
-// import { llm } from "../llm";
-
-// export async function editorAgent(
-//   drafts: string[],
-//   allDocs: any[]
-// ): Promise<{
-//   newsletter: string;
-//   score: number;
-//   label: string;
-//   flaggedClaims: string[];
-// }> {
-//   // ✅ Relaxed filtering
-//   const validDrafts = drafts.filter((d) => {
-//     if (!d || d.trim().length < 50) return false;
-//     if (/no information available/i.test(d)) return false;
-//     return true;
-//   });
-
-//   console.log(
-//     `[EditorAgent] ${validDrafts.length} valid drafts from ${drafts.length} total`
-//   );
-
-//   const date = new Date().toLocaleDateString("en-US", {
-//     month: "long",
-//     day: "numeric",
-//     year: "numeric",
-//   });
-
-//   // 🔥 FALLBACK (CRITICAL FIX)
-//   if (validDrafts.length === 0) {
-//     console.warn("[EditorAgent] No valid drafts — using fallback");
-
-//     const fallback = drafts
-//       .filter(Boolean)
-//       .join("\n\n")
-//       .slice(0, 2000);
-
-//     return {
-//       newsletter: `AI Newsletter – ${date}\n\n${fallback || "Limited data available today."}`,
-//       score: 0.6,
-//       label: "partial",
-//       flaggedClaims: ["Low data coverage"],
-//     };
-//   }
-
-//   // ✅ Clean drafts
-//   const cleanedDrafts = validDrafts.map((d) =>
-//     d
-//       .replace(
-//         /^#\s*(AI_RESEARCH|ENERGY|GEOPOLITICS|INDIA_AI|INDIA_IMPACT_SYNTHESIS)\s*\n?/gim,
-//         ""
-//       )
-//       .trim()
-//   );
-
-//   const truncatedDrafts = cleanedDrafts.map((d) => d.slice(0, 800));
-//   const combined = truncatedDrafts.join("\n\n---\n\n");
-
-//   // 🔥 IMPROVED PROMPT (balanced, not over-strict)
-//   const response = await llm.invoke([
-//     {
-//       role: "user",
-//       content: `You are a professional newsletter editor and fact-checker.
-
-// TASK 1:
-// Rewrite the drafts into a clean, professional newsletter.
-
-// - Start with: AI Newsletter – ${date}
-// - Use clear sections
-// - Keep it concise and factual
-// - Do NOT add new facts
-// - ONLY use information from drafts
-
-// TASK 2:
-// Evaluate grounding carefully.
-
-// - Ensure claims are supported by drafts
-// - Penalize only clear unsupported claims
-// - Do not over-penalize
-
-// SCORING:
-// - 0.9–1.0 → fully grounded
-// - 0.75–0.89 → mostly grounded
-// - 0.5–0.74 → partial
-// - <0.5 → hallucinated
-
-// 🚨 OUTPUT FORMAT (STRICT):
-// EVAL:{"score":0.0,"label":"grounded","flaggedClaims":[]}
-
-// DRAFTS:
-// ${combined}
-
-// Generate newsletter and evaluation.`,
-//     },
-//   ]);
-
-//   const full = (response.content as string).trim();
-
-//   // 🔥 Better extraction
-//   let newsletter = full;
-//   let score = 0.75;
-//   let label = "partial";
-//   let flaggedClaims: string[] = [];
-
-//   const evalMatch = full.match(/EVAL:\s*(\{[\s\S]*\})/);
-
-//   if (evalMatch) {
-//     newsletter = full.replace(evalMatch[0], "").trim();
-
-//     try {
-//       const parsed = JSON.parse(evalMatch[1]);
-
-//       if (typeof parsed.score === "number") {
-//         score = Math.min(Math.max(parsed.score, 0), 1);
-//       }
-
-//       if (parsed.label) label = parsed.label;
-
-//       if (Array.isArray(parsed.flaggedClaims)) {
-//         flaggedClaims = parsed.flaggedClaims;
-//       }
-//     } catch {
-//       console.warn("[EditorAgent] JSON parse failed");
-//     }
-//   } else {
-//     console.warn("[EditorAgent] No EVAL found");
-//   }
-
-//   // ✅ Clean false positives
-//   flaggedClaims = flaggedClaims.filter(
-//     (c) =>
-//       c &&
-//       !/AI Newsletter/i.test(c) &&
-//       !/^https?:\/\//i.test(c.trim())
-//   );
-
-//   console.log(
-//     `[EditorAgent] Score: ${score} | Label: ${label} | Flags: ${flaggedClaims.length}`
-//   );
-
-//   return { newsletter, score, label, flaggedClaims };
-// }  
-
-
-
-// import { llm } from "../llm";
-
-// export async function editorAgent(
-//   drafts: string[],
-//   allDocs: any[],
-//   trends: string[] = []
-// ): Promise<{
-//   newsletter: string;
-//   score: number;
-//   label: string;
-//   flaggedClaims: string[];
-//   shouldSend: boolean; // 🔥 NEW
-// }> {
-
-//   const validDrafts = drafts.filter((d) => {
-//     if (!d || d.trim().length < 50) return false;
-//     if (/no information available/i.test(d)) return false;
-//     return true;
-//   });
-
-//   console.log(
-//     `[EditorAgent] ${validDrafts.length} valid drafts from ${drafts.length} total`
-//   );
-
-//   const date = new Date().toLocaleDateString("en-US", {
-//     month: "long",
-//     day: "numeric",
-//     year: "numeric",
-//   });
-
-//   // 🔥 FALLBACK
-//   if (validDrafts.length === 0) {
-//     return {
-//       newsletter: `AI Newsletter – ${date}\n\nLimited data available today.`,
-//       score: 0.6,
-//       label: "partial",
-//       flaggedClaims: ["Low data coverage"],
-//       shouldSend: false,
-//     };
-//   }
-
-//   const cleanedDrafts = validDrafts.map((d) =>
-//     d
-//       .replace(
-//         /^#\s*(AI_RESEARCH|ENERGY|GEOPOLITICS|INDIA_AI|INDIA_IMPACT_SYNTHESIS)\s*\n?/gim,
-//         ""
-//       )
-//       .trim()
-//   );
-
-//   const truncatedDrafts = cleanedDrafts.map((d) => d.slice(0, 800));
-//   const combined = truncatedDrafts.join("\n\n---\n\n");
-
-//   // 🔥 FORMAT TRENDS
-//   const trendBlock =
-//     trends.length > 0
-//       ? `\n\nKey Trends:\n${trends.map((t) => `- ${t}`).join("\n")}`
-//       : "";
-
-//   const response = await llm.invoke([
-//     {
-//       role: "user",
-//       content: `You are a professional newsletter editor and analyst.
-
-// TASK 1:
-// Rewrite into a structured newsletter.
-
-// - Start with: AI Newsletter – ${date}
-// - Create clear sections
-// - Keep concise and factual
-// - ONLY use provided drafts
-
-// TASK 2:
-// Add insight:
-// At the end of EACH section add:
-// "What this means:" followed by a one-line implication.
-
-// TASK 3:
-// Incorporate trends if provided:
-// - If trends exist, include a short "Key Trends" section at the top
-
-// TASK 4:
-// Evaluate grounding.
-
-// SCORING:
-// - 0.9–1.0 → fully grounded
-// - 0.75–0.89 → mostly grounded
-// - 0.5–0.74 → partial
-// - <0.5 → hallucinated
-
-// 🚨 OUTPUT FORMAT:
-// EVAL:{"score":0.0,"label":"grounded","flaggedClaims":[]}
-
-// DRAFTS:
-// ${combined}
-
-// ${trendBlock}
-
-// Generate newsletter and evaluation.`,
-//     },
-//   ]);
-
-//   const full = (response.content as string).trim();
-
-//   let newsletter = full;
-//   let score = 0.75;
-//   let label = "partial";
-//   let flaggedClaims: string[] = [];
-
-//   const evalMatch = full.match(/EVAL:\s*(\{[\s\S]*\})/);
-
-//   if (evalMatch) {
-//     newsletter = full.replace(evalMatch[0], "").trim();
-
-//     try {
-//       const parsed = JSON.parse(evalMatch[1]);
-
-//       if (typeof parsed.score === "number") {
-//         score = Math.min(Math.max(parsed.score, 0), 1);
-//       }
-
-//       if (parsed.label) label = parsed.label;
-
-//       if (Array.isArray(parsed.flaggedClaims)) {
-//         flaggedClaims = parsed.flaggedClaims;
-//       }
-//     } catch {
-//       console.warn("[EditorAgent] JSON parse failed");
-//     }
-//   }
-
-//   flaggedClaims = flaggedClaims.filter(
-//     (c) =>
-//       c &&
-//       !/AI Newsletter/i.test(c) &&
-//       !/^https?:\/\//i.test(c.trim())
-//   );
-
-//   // 🔥 SMART SEND SIGNAL
-//   const shouldSend = score >= 0.85 && validDrafts.length >= 2;
-
-//   console.log(
-//     `[EditorAgent] Score: ${score} | Label: ${label} | Send: ${shouldSend}`
-//   );
-
-//   return { newsletter, score, label, flaggedClaims, shouldSend };
-// }  
-
-
-
-// import { llm } from "../llm";
-
-// export async function editorAgent(
-//   drafts: string[],
-//   allDocs: any[],
-//   trends: string[] = []
-// ): Promise<{
-//   newsletter: string;
-//   score: number;
-//   label: string;
-//   flaggedClaims: string[];
-//   shouldSend: boolean;
-//   readTime: number;     // 🔥 NEW
-//   analysis: string;     // 🔥 NEW
-// }> {
-
-//   const validDrafts = drafts.filter((d) => {
-//     if (!d || d.trim().length < 50) return false;
-//     if (/no information available/i.test(d)) return false;
-//     return true;
-//   });
-
-//   console.log(
-//     `[EditorAgent] ${validDrafts.length} valid drafts from ${drafts.length} total`
-//   );
-
-//   const date = new Date().toLocaleDateString("en-US", {
-//     month: "long",
-//     day: "numeric",
-//     year: "numeric",
-//   });
-
-//   // 🔥 FALLBACK
-//   if (validDrafts.length === 0) {
-//     return {
-//       newsletter: `AI Newsletter – ${date}\n\nLimited data available today.`,
-//       score: 0.6,
-//       label: "partial",
-//       flaggedClaims: ["Low data coverage"],
-//       shouldSend: false,
-//       readTime: 1,
-//       analysis: "Coverage: Low | Clarity: Medium | Depth: Low | Gap: Insufficient data",
-//     };
-//   }
-
-//   const cleanedDrafts = validDrafts.map((d) =>
-//     d
-//       .replace(
-//         /^#\s*(AI_RESEARCH|ENERGY|GEOPOLITICS|INDIA_AI|INDIA_IMPACT_SYNTHESIS)\s*\n?/gim,
-//         ""
-//       )
-//       .trim()
-//   );
-
-//   const truncatedDrafts = cleanedDrafts.map((d) => d.slice(0, 800));
-//   const combined = truncatedDrafts.join("\n\n---\n\n");
-
-//   // 🔥 FORMAT TRENDS
-//   const trendBlock =
-//     trends.length > 0
-//       ? `\n\nKey Trends:\n${trends.map((t) => `- ${t}`).join("\n")}`
-//       : "";
-
-//   const response = await llm.invoke([
-//     {
-//       role: "user",
-//       content: `You are a professional newsletter editor and analyst.
-
-// TASK 1:
-// Rewrite into a structured newsletter.
-
-// - Start with: AI Newsletter – ${date}
-// - Create clear sections
-// - Keep concise and factual
-// - ONLY use provided drafts
-
-// TASK 2:
-// Add insight:
-// At the end of EACH section add:
-// "What this means:" followed by a one-line implication.
-
-// TASK 3:
-// Incorporate trends if provided:
-// - If trends exist, include a short "Key Trends" section at the top
-
-// TASK 4:
-// Evaluate grounding.
-
-// SCORING:
-// - 0.9–1.0 → fully grounded
-// - 0.75–0.89 → mostly grounded
-// - 0.5–0.74 → partial
-// - <0.5 → hallucinated
-
-// 🚨 OUTPUT FORMAT:
-// EVAL:{"score":0.0,"label":"grounded","flaggedClaims":[]}
-
-// DRAFTS:
-// ${combined}
-
-// ${trendBlock}
-
-// Generate newsletter and evaluation.`,
-//     },
-//   ]);
-
-//   const full = (response.content as string).trim();
-
-//   let newsletter = full;
-//   let score = 0.75;
-//   let label = "partial";
-//   let flaggedClaims: string[] = [];
-
-//   const evalMatch = full.match(/EVAL:\s*(\{[\s\S]*\})/);
-
-//   if (evalMatch) {
-//     newsletter = full.replace(evalMatch[0], "").trim();
-
-//     try {
-//       const parsed = JSON.parse(evalMatch[1]);
-
-//       if (typeof parsed.score === "number") {
-//         score = Math.min(Math.max(parsed.score, 0), 1);
-//       }
-
-//       if (parsed.label) label = parsed.label;
-
-//       if (Array.isArray(parsed.flaggedClaims)) {
-//         flaggedClaims = parsed.flaggedClaims;
-//       }
-//     } catch {
-//       console.warn("[EditorAgent] JSON parse failed");
-//     }
-//   }
-
-//   // 🔥 CLEAN FLAGS
-//   flaggedClaims = flaggedClaims.filter(
-//     (c) =>
-//       c &&
-//       !/AI Newsletter/i.test(c) &&
-//       !/^https?:\/\//i.test(c.trim())
-//   );
-
-//   // 🔥 SMART SEND SIGNAL
-//   const shouldSend = score >= 0.85 && validDrafts.length >= 2;
-
-//   // 🔥 READ TIME CALCULATION
-//   const wordCount = newsletter.split(/\s+/).length;
-//   const readTime = Math.max(1, Math.round(wordCount / 170));
-
-//   // 🔥 SELF ANALYSIS
-//   let analysis = "";
-
-//   try {
-//     const analysisRes = await llm.invoke([
-//       {
-//         role: "user",
-//         content: `Analyze this newsletter briefly.
-
-// Give:
-// - Coverage (High / Medium / Low)
-// - Clarity (High / Medium / Low)
-// - Depth (High / Medium / Low)
-// - Any gap or weakness
-
-// Keep it under 60 words.
-
-// Newsletter:
-// ${newsletter}`,
-//       },
-//     ]);
-
-//     analysis = (analysisRes.content as string).trim();
-//   } catch {
-//     console.warn("[EditorAgent] Analysis failed");
-//     analysis = "Coverage: Medium | Clarity: Medium | Depth: Medium";
-//   }
-
-//   console.log(
-//     `[EditorAgent] Score: ${score} | Label: ${label} | ReadTime: ${readTime} min | Send: ${shouldSend}`
-//   );
-
-//   return {
-//     newsletter,
-//     score,
-//     label,
-//     flaggedClaims,
-//     shouldSend,
-//     readTime,
-//     analysis,
-//   };
-// }  
-
-
 import { llm } from "../llm";
 
 export async function editorAgent(
@@ -930,7 +55,26 @@ export async function editorAgent(
   const truncatedDrafts = cleanedDrafts.map((d) => d.slice(0, 2000));
   const combined = truncatedDrafts.join("\n\n---\n\n");
 
-  // 🔥 IMPROVED PROMPT (NO TRENDS + MORE NEWS)
+  // 🖼️ EXTRACT LEGITIMATE IMAGE URLS PROGRAMMATICALLY (Zero token cost)
+  const extractedImages: string[] = [];
+  if (Array.isArray(allDocs)) {
+    allDocs.forEach((doc) => {
+      const meta = doc.metadata || {};
+      const imgUrl = meta.image || meta.urlToImage || meta.thumbnail;
+      if (imgUrl && typeof imgUrl === "string" && /^https?:\/\//i.test(imgUrl)) {
+        if (!extractedImages.includes(imgUrl)) {
+          extractedImages.push(imgUrl);
+        }
+      }
+    });
+  }
+
+  // Format the image list for the prompt context window safely
+  const imageContextBlock = extractedImages.length > 0
+    ? `AVAILABLE LEGITIMATE IMAGE URLS:\n${extractedImages.map(url => `- ${url}`).join("\n")}`
+    : "AVAILABLE LEGITIMATE IMAGE URLS: None available.";
+
+  // 🔥 IMPROVED PROMPT (NO TRENDS + MORE NEWS + DYNAMIC IMAGE MAPPING)
   const response = await llm.invoke([
     {
       role: "user",
@@ -948,6 +92,12 @@ RULES:
 - You may use bullet points inside sections for clarity
 - ONLY use the provided drafts
 
+IMAGE LAYOUT RULE:
+- You have been provided a list of verified, legitimate image URLs below.
+- For each main section heading, select up to ONE highly contextually matching image URL from the list.
+- Embed it on its own line immediately underneath that section heading using standard markdown image syntax: ![News Illustration](IMAGE_URL)
+- CRITICAL: Never make up or hallucinate an image URL. If no URL naturally matches, or the list is empty, omit the image tag entirely.
+
 INSIGHT:
 At the end of EACH section, add:
 "What this means:" followed by a one-line implication
@@ -958,11 +108,10 @@ SCORING:
 - 0.5–0.74 → partial
 - <0.5 → hallucinated
 
-🚨 OUTPUT FORMAT:
-EVAL:{"score":0.0,"label":"grounded","flaggedClaims":[]}
-
 DRAFTS:
 ${combined}
+
+${imageContextBlock}
 
 Generate newsletter and evaluation.`,
     },
@@ -975,34 +124,73 @@ Generate newsletter and evaluation.`,
   let label = "partial";
   let flaggedClaims: string[] = [];
 
-  const evalMatch = full.match(/EVAL:\s*(\{[\s\S]*\})/);
+  // Robust extraction of trailing evaluation JSON or plain-text evaluation blocks.
+  // 1) Attempt to find a trailing JSON object (scan for last '{' and try to parse to EOF).
+  // 2) If not found, strip common evaluation labels and any following commentary.
+  let evaluationObj: any = null;
+  let cleaned = full;
 
-  if (evalMatch) {
-    newsletter = full.replace(evalMatch[0], "").trim();
-
+  for (let i = full.lastIndexOf("{"); i >= 0; i = full.lastIndexOf("{", i - 1)) {
+    const candidate = full.slice(i).trim();
     try {
-      const parsed = JSON.parse(evalMatch[1]);
-
-      if (typeof parsed.score === "number") {
-        score = Math.min(Math.max(parsed.score, 0), 1);
-      }
-
-      if (parsed.label) label = parsed.label;
-
-      if (Array.isArray(parsed.flaggedClaims)) {
-        flaggedClaims = parsed.flaggedClaims;
-      }
+      const parsed = JSON.parse(candidate);
+      evaluationObj = parsed;
+      cleaned = full.slice(0, i).trim();
+      break;
     } catch {
-      console.warn("[EditorAgent] JSON parse failed");
+      // continue searching earlier '{'
     }
   }
 
-  // 🔥 CLEAN FLAGS
+  if (!evaluationObj) {
+    const evalRegex = /(EVAL(?:UATION)?|EVALUATION|ANALYSIS|EVAL):?\s*([\s\S]*)$/i;
+    const m = full.match(evalRegex);
+    if (m && m.index !== undefined) {
+      // Remove the labelled evaluation/commentary block from the end
+      cleaned = full.slice(0, m.index).trim();
+      // Attempt to parse any JSON inside the captured block
+      const maybeJson = m[2].trim();
+      try {
+        evaluationObj = JSON.parse(maybeJson);
+      } catch {
+        // keep evaluationObj null — we still strip the commentary from output
+        evaluationObj = null;
+      }
+    }
+  }
+
+  // Final newsletter content (without evaluation blocks)
+  newsletter = cleaned.replace(/[\r\n]+$/g, "").trim();
+
+  if (evaluationObj) {
+    try {
+      if (typeof evaluationObj.score === "number") {
+        score = Math.min(Math.max(evaluationObj.score, 0), 1);
+      }
+      if (evaluationObj.label) label = evaluationObj.label;
+      if (Array.isArray(evaluationObj.flaggedClaims)) {
+        flaggedClaims = evaluationObj.flaggedClaims;
+      }
+    } catch (err) {
+      console.warn("[EditorAgent] parsing evaluation object failed", err);
+    }
+    console.log("[EditorAgent] extracted evaluation metadata", {
+      score,
+      label,
+      flaggedClaimsCount: flaggedClaims.length,
+    });
+  } else {
+    // If no structured evaluation found, we still removed trailing human commentary above.
+    console.log("[EditorAgent] no structured evaluation metadata found; stripped trailing commentary if present");
+  }
+
+  // 🔥 CLEAN FLAGS (Ensure image assets are not penalized by your internal patterns)
   flaggedClaims = flaggedClaims.filter(
     (c) =>
       c &&
       !/AI Newsletter/i.test(c) &&
-      !/^https?:\/\//i.test(c.trim())
+      !/^https?:\/\//i.test(c.trim()) &&
+      !/!\[.*\]\(.*\)/i.test(c) // Avoid false positive flags on markdown images
   );
 
   // 🔥 SMART SEND SIGNAL

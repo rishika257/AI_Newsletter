@@ -913,7 +913,10 @@
 
 
 
+import crypto from "crypto";
 import nodemailer from "nodemailer";
+import { marked } from "marked";
+import * as cheerio from "cheerio";
 
 export const transporter = nodemailer.createTransport({
   service: "gmail",
@@ -922,6 +925,56 @@ export const transporter = nodemailer.createTransport({
     pass: process.env.GMAIL_APP_PASSWORD,
   },
 });
+
+const UNSUBSCRIBE_SECRET =
+  process.env.UNSUBSCRIBE_SECRET ||
+  process.env.EMAIL_FROM ||
+  "default-unsubscribe-secret";
+
+function buildAppUrl(path: string) {
+  const base =
+    process.env.NEXT_PUBLIC_BASE_URL ||
+    process.env.VERCEL_URL ||
+    "http://localhost:3000";
+  const root = base.startsWith("http") ? base : `https://${base}`;
+  return new URL(path, root).toString();
+}
+
+export function createUnsubscribeToken(email: string): string {
+  const normalizedEmail = email.trim().toLowerCase();
+  const emailPayload = Buffer.from(normalizedEmail, "utf8").toString("base64url");
+  const signature = crypto
+    .createHmac("sha256", UNSUBSCRIBE_SECRET)
+    .update(normalizedEmail)
+    .digest("base64url");
+  return `${emailPayload}.${signature}`;
+}
+
+export function verifyUnsubscribeToken(token: string): string | null {
+  if (!token || !token.includes(".")) {
+    return null;
+  }
+
+  const [encodedEmail, signature] = token.split(".");
+  try {
+    const email = Buffer.from(encodedEmail, "base64url").toString("utf8");
+    const expectedSignature = crypto
+      .createHmac("sha256", UNSUBSCRIBE_SECRET)
+      .update(email)
+      .digest("base64url");
+
+    if (!crypto.timingSafeEqual(
+      Buffer.from(signature, "utf8"),
+      Buffer.from(expectedSignature, "utf8")
+    )) {
+      return null;
+    }
+
+    return email;
+  } catch {
+    return null;
+  }
+}
 
 // Send ingest success notification to admin
 export async function sendIngestNotification(
@@ -1122,7 +1175,10 @@ export async function sendIngestNotification(
 
 export function buildEmailHTML(
   newsletter: string,
-  readTime: number
+  readTime: number,
+  unsubscribeUrl?: string,
+  preferencesUrl?: string,
+  privacyUrl?: string
 ): string {
   const date = new Date().toLocaleDateString("en-US", {
     month: "long",
@@ -1131,111 +1187,62 @@ export function buildEmailHTML(
   });
 
   const sections = newsletter.split("\n\n").filter(Boolean);
+  const markdownContent = sections
+    .filter(
+      (block) =>
+        !block.startsWith("AI Newsletter") && !block.startsWith("Meridian")
+    )
+    .join("\n\n")
+    .trim();
 
-  let issueNumber = "";
-  let issueDate = date;
-  let bodyBlocks: string[] = [];
+  const rawHtml = marked.parse(markdownContent);
 
-  sections.forEach((block) => {
-    if (block.startsWith("AI Newsletter") || block.startsWith("Meridian")) {
-      // skip — we render our own header
-    } else {
-      bodyBlocks.push(block);
-    }
-  });
+  const $ = cheerio.load(rawHtml);
 
-  // ── Render each content block ──────────────────────────────────────────────
-  const renderBlock = (block: string, idx: number): string => {
-    const sectionMatch = block.match(/^\*\*(.*?)\*\*\s*([\s\S]*)/);
+  const headingBase =
+    "font-family:'Libre Franklin',Arial,sans-serif;color:#ffffff;margin:0 0 12px 0;line-height:1.3;";
 
-    if (sectionMatch) {
-      const title = sectionMatch[1];
-      let content = sectionMatch[2].trim();
+  $("h1").attr(
+    "style",
+    `${headingBase}font-size:24px;font-weight:600;letter-spacing:-0.01em;`
+  );
+  $("h2").attr(
+    "style",
+    `${headingBase}font-size:20px;font-weight:600;letter-spacing:-0.01em;`
+  );
+  $("h3,h4,h5,h6").attr(
+    "style",
+    `${headingBase}font-size:16px;font-weight:600;`
+  );
+  $("p").attr(
+    "style",
+    "font-family:'Libre Franklin',Arial,sans-serif;font-size:14px;font-weight:300;color:rgba(255,255,255,0.78);line-height:22px;margin:0 0 18px 0;padding:0;"
+  );
+  $("ul, ol").attr(
+    "style",
+    "font-family:'Libre Franklin',Arial,sans-serif;font-size:14px;font-weight:300;color:rgba(255,255,255,0.78);line-height:22px;margin:0 0 18px 18px;padding-left:18px;"
+  );
+  $("li").attr("style", "margin:0 0 10px 0;padding:0;");
+  $("img").attr(
+    "style",
+    "display:block;border:0;outline:none;text-decoration:none;width:100%;max-width:100%;height:auto;margin:18px 0;"
+  );
+  $("img").attr("alt", (i, alt) => alt || "Newsletter image");
+  $("a").attr(
+    "style",
+    "color:#a855f7;text-decoration:none;"
+  );
+  $("a").attr("target", "_blank");
+  $("a").attr("rel", "noopener noreferrer");
+  $("blockquote").attr(
+    "style",
+    "margin:0 0 18px 0;padding:14px 18px;background:rgba(255,255,255,0.08);border-left:3px solid rgba(168,85,247,0.6);color:rgba(255,255,255,0.72);"
+  );
 
-      // Highlight numbers / percentages
-      content = content.replace(
-        /(\b\d[\d,]*(?:\.\d+)?(?:[%x]|\s?(?:bn|mn|trillion|billion|million))?\b)/g,
-        `<span style="color:#c084fc;font-weight:300;">$1</span>`
-      );
-
-      const tagLabels: Record<number, string> = {
-        0: "01",
-        1: "02",
-        2: "03",
-        3: "04",
-        4: "05",
-        5: "06",
-      };
-      const tag = tagLabels[idx % 6] ?? String(idx + 1).padStart(2, "0");
-
-      return `
-      <!-- Section Block -->
-      <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%"
-        style="margin-bottom:16px;">
-        <tr>
-          <td style="
-            background:rgba(168,85,247,0.05);
-            border:1px solid rgba(168,85,247,0.14);
-            border-radius:8px;
-            padding:22px 24px;
-          ">
-            <!-- Tag row -->
-            <table role="presentation" border="0" cellpadding="0" cellspacing="0" width="100%"
-              style="margin-bottom:12px;">
-              <tr>
-                <td>
-                  <span style="
-                    font-family:'Libre Franklin',Arial,sans-serif;
-                    font-size:9px;
-                    font-weight:300;
-                    letter-spacing:0.2em;
-                    text-transform:uppercase;
-                    color:rgba(168,85,247,0.55);
-                  ">${tag}</span>
-                </td>
-              </tr>
-            </table>
-            <!-- Title -->
-            <p style="
-              font-family:'Libre Franklin',Arial,sans-serif;
-              font-size:15px;
-              font-weight:300;
-              color:rgba(255,255,255,0.88);
-              line-height:22px;
-              margin:0 0 10px 0;
-              padding:0;
-            ">${title}</p>
-            <!-- Divider -->
-            <div style="height:1px;background:rgba(168,85,247,0.1);margin-bottom:12px;"></div>
-            <!-- Body -->
-            <p style="
-              font-family:'Libre Franklin',Arial,sans-serif;
-              font-size:13px;
-              font-weight:300;
-              color:rgba(255,255,255,0.52);
-              line-height:22px;
-              margin:0;
-              padding:0;
-            ">${content}</p>
-          </td>
-        </tr>
-      </table>`;
-    }
-
-    // Plain paragraph
-    return `
-    <p style="
-      font-family:'Libre Franklin',Arial,sans-serif;
-      font-size:13px;
-      font-weight:300;
-      color:rgba(255,255,255,0.45);
-      line-height:22px;
-      margin:0 0 14px 0;
-      padding:0;
-    ">${block}</p>`;
-  };
-
-  const bodyHTML = bodyBlocks.map(renderBlock).join("");
+  const bodyHTML = $.root().html() ?? rawHtml;
+  const unsubscribeLink = unsubscribeUrl ?? buildAppUrl("/unsubscribe");
+  const preferencesLink = preferencesUrl ?? unsubscribeLink;
+  const privacyLink = privacyUrl ?? buildAppUrl("/privacy");
 
   return `<!DOCTYPE html>
 <html lang="en" xmlns="http://www.w3.org/1999/xhtml">
@@ -1601,15 +1608,25 @@ export function buildEmailHTML(
 </table>
 
 </body>
-</html>`;
+</html>`
+    .replace(/{{unsubscribe_url}}/g, unsubscribeLink)
+    .replace(/{{preferences_url}}/g, preferencesLink)
+    .replace(/{{privacy_url}}/g, privacyLink);
 }
 
 export async function sendNewsletter(
   to: string[],
   newsletter: string,
-  readTime: number
+  readTime: number,
+  unsubscribeUrl?: string,
+  preferencesUrl?: string
 ): Promise<void> {
-  const html = buildEmailHTML(newsletter, readTime);
+  const html = buildEmailHTML(
+    newsletter,
+    readTime,
+    unsubscribeUrl,
+    preferencesUrl
+  );
 
   const date = new Date().toLocaleDateString("en-US", {
     month: "long",

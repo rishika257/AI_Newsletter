@@ -1365,6 +1365,31 @@ export default function SubscribePage() {
   const [subscribing, setSubscribing] = useState(false);
   const [subscribed, setSubscribed] = useState(false);
   const [error, setError] = useState("");
+  const [selectedTopics, setSelectedTopics] = useState<string[]>([]);
+
+  const TOPIC_OPTIONS: { label: string; value: string }[] = [
+    { label: "AI Research", value: "ai_research" },
+    { label: "AI Industry", value: "ai_industry" },
+    { label: "Cybersecurity", value: "cybersecurity" },
+    { label: "Energy", value: "energy" },
+    { label: "Geopolitics", value: "geopolitics" },
+    { label: "India AI", value: "india_ai" },
+    { label: "Semiconductors", value: "semiconductors" },
+    { label: "Enterprise Software", value: "enterprise_software" },
+    { label: "Developer Tools", value: "developer_tools" },
+    { label: "Tech Jobs", value: "tech_jobs" },
+    { label: "Open Source AI", value: "open_source_ai" },
+    { label: "Robotics", value: "robotics" },
+    { label: "India Impact", value: "india_impact_synthesis" },
+  ];
+
+  const toggleTopic = (value: string) => {
+    setSelectedTopics((prev) => {
+      if (prev.includes(value)) return prev.filter((p) => p !== value);
+      if (prev.length >= 3) return prev; // max 3
+      return [...prev, value];
+    });
+  };
 
   const subscribe = async () => {
     setError("");
@@ -1372,12 +1397,16 @@ export default function SubscribePage() {
       setError("Enter a valid email address.");
       return;
     }
+
+    // sensible default if user doesn't pick any topics
+    const topicsToSend = selectedTopics.length > 0 ? selectedTopics : ["ai_research"];
+
     setSubscribing(true);
     try {
       const res = await fetch("/api/subscribe", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
+        body: JSON.stringify({ email, topics: topicsToSend }),
       });
       const data = await res.json();
       if (data.error) throw new Error(data.error);
@@ -1594,31 +1623,42 @@ export default function SubscribePage() {
                   marginBottom: "1rem",
                 }}
               >
-                The world,{" "}
-                <em
-                  style={{
-                    fontStyle: "italic",
-                    fontWeight: 200,
-                    color: "#c084fc",
-                  }}
-                >
-                  clearly
-                </em>{" "}
-                rendered.
+                The world, <em style={{ fontStyle: "normal", color: "#c9a84c" }}>clearly</em> rendered.
               </h1>
 
-              {/* Sub */}
-              <p
-                className="afu d3 fds text-center"
-                style={{
-                  fontSize: "0.77rem",
-                  fontWeight: 300,
-                  lineHeight: 1.72,
-                  color: "rgba(255,255,255,0.28)",
-                  maxWidth: 300,
-                  margin: "0 auto 2.75rem",
-                }}
-              >
+              <div style={{ marginBottom: "0.6rem" }}>
+                <div style={{ display: "block", fontSize: "0.62rem", color: "rgba(255,255,255,0.26)", marginBottom: "0.45rem", letterSpacing: "0.06em" }}>
+                  Topics — select up to 3
+                </div>
+                <div style={{ display: "flex", flexWrap: "wrap", gap: "0.5rem", marginBottom: "0.8rem" }}>
+                  {TOPIC_OPTIONS.map((t) => (
+                    <button
+                      key={t.value}
+                      onClick={() => toggleTopic(t.value)}
+                      style={{
+                        padding: "6px 10px",
+                        borderRadius: 8,
+                        border: selectedTopics.includes(t.value) ? "2px solid #c9a84c" : "1px solid rgba(255,255,255,0.06)",
+                        background: selectedTopics.includes(t.value) ? "rgba(201,168,76,0.06)" : "transparent",
+                        color: "#f5f0e8",
+                        cursor: "pointer",
+                        fontSize: "0.78rem",
+                      }}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <p className="afu d3 fds text-center" style={{
+                fontSize: "0.77rem",
+                fontWeight: 300,
+                lineHeight: 1.72,
+                color: "rgba(255,255,255,0.28)",
+                maxWidth: 300,
+                margin: "0 auto 2.75rem",
+              }}>
                 AI breakthroughs, geopolitical shifts, and emerging tech —
                 distilled into one precise daily read.
               </p>

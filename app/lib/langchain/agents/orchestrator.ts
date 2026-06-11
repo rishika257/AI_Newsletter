@@ -260,15 +260,27 @@
 import { researchAgent } from "./researchAgent";
 import { writerAgent } from "./writerAgent";
 import { editorAgent } from "./editorAgent";
-import { NewsletterState } from "./types";
+import { imageAgent } from "./imageAgent";
+import { NewsletterState, ImageResult } from "./types";
 
 const TOPICS = [
   "ai_research",
+  "ai_industry",
+  "cybersecurity",
   "energy",
   "geopolitics",
   "india_ai",
+  "semiconductors",
+  "enterprise_software",
+  "developer_tools",
+  "tech_jobs",
+  "open_source_ai",
+  "robotics",
   "india_impact_synthesis",
 ];
+
+// Simple in-memory cache keyed by selected topics during a single send run
+const resultCache = new Map<string, any>();
 
 // 🔥 TREND DETECTION (NEW)
 function detectTrends(drafts: string[]): string[] {
@@ -309,7 +321,10 @@ function detectTrends(drafts: string[]): string[] {
   return trends.slice(0, 3);
 }
 
-export async function runMultiAgentNewsletter(forceRefresh = false): Promise<{
+export async function runMultiAgentNewsletter(
+  selectedTopics?: string[] | null,
+  forceRefresh = false
+): Promise<{
   newsletter: string;
   evaluation: {
     score: number;
@@ -323,8 +338,30 @@ export async function runMultiAgentNewsletter(forceRefresh = false): Promise<{
 
   const processed = new Set<string>();
 
+  // Determine which topics to run for this invocation
+  const topicsToRun = Array.isArray(selectedTopics) && selectedTopics.length > 0
+    ? selectedTopics.filter((t) => TOPICS.includes(t))
+    : TOPICS.slice();
+
+  const cacheKey = `${topicsToRun.sort().join(",")}|${String(forceRefresh)}`;
+  if (!forceRefresh && resultCache.has(cacheKey)) {
+    console.log("[Orchestrator] Returning cached result for topics:", topicsToRun);
+    return resultCache.get(cacheKey);
+  }
+
+  const usedImageUrls = new Set<string>();
+  const normalizeUrl = (u?: string | null) => {
+    if (!u) return null;
+    try {
+      const idx = u.indexOf("?");
+      return idx === -1 ? u : u.slice(0, idx);
+    } catch {
+      return u;
+    }
+  };
+
   const agentResults = await Promise.all(
-    TOPICS.map(async (topic) => {
+    topicsToRun.map(async (topic) => {
       if (processed.has(topic)) return null;
       processed.add(topic);
 
@@ -338,6 +375,25 @@ export async function runMultiAgentNewsletter(forceRefresh = false): Promise<{
 
       state = { ...state, ...(await researchAgent(state)) };
       state = { ...state, ...(await writerAgent(state)) };
+
+      // Build a compact title + summary for image searching.
+      const title = topic.replace(/_/g, " ");
+      const summary = (state.draft || "").split("\n")[0]?.slice(0, 300) || "";
+
+      try {
+        const img = await imageAgent(title, summary, usedImageUrls);
+        state.image = img;
+        if (img.imageUrl) {
+          const norm = normalizeUrl(img.imageUrl) || img.imageUrl;
+          usedImageUrls.add(norm);
+          console.log(`[Orchestrator] topic="${topic}" image="${img.imageUrl}" normalized="${norm}"`);
+        } else {
+          console.log(`[Orchestrator] topic="${topic}" image=none`);
+        }
+      } catch (err) {
+        console.warn("[Orchestrator] imageAgent failed", err);
+        state.image = null;
+      }
 
       console.log(`[Orchestrator] Topic "${topic}" completed`);
       return state;
@@ -367,7 +423,24 @@ export async function runMultiAgentNewsletter(forceRefresh = false): Promise<{
     `[Orchestrator] Using ${finalDrafts.length} drafts (filtered from ${drafts.length})`
   );
 
-  const allDocs = validResults.flatMap((r) => r.docs);
+  // Combine retrieved docs with image metadata docs so editorAgent can pick up images.
+  const retrievedDocs = validResults.flatMap((r) => r.docs);
+
+  const imageDocs = validResults
+    .map((r) => r.image)
+    .filter((img): img is ImageResult => !!img && !!img.imageUrl)
+    .map((img) => ({
+      metadata: {
+        image: img.imageUrl,
+        thumbnail: img.thumbnailUrl,
+        photographer: img.photographer,
+        photographerUrl: img.photographerUrl,
+        source: img.source,
+      },
+      pageContent: "",
+    }));
+
+  const allDocs = [...retrievedDocs, ...imageDocs];
 
   // 🔥 TREND DETECTION
   const trends = detectTrends(finalDrafts);
@@ -382,7 +455,7 @@ export async function runMultiAgentNewsletter(forceRefresh = false): Promise<{
   const result = await editorAgent(finalDrafts, allDocs);
 
   // 🔥 CONFIDENCE CALCULATION
-  const topicCoverage = finalDrafts.length / TOPICS.length;
+  const topicCoverage = finalDrafts.length / (topicsToRun.length || TOPICS.length);
 
   const avgDraftLength =
     finalDrafts.reduce((sum, d) => sum + d.length, 0) /
@@ -404,7 +477,7 @@ export async function runMultiAgentNewsletter(forceRefresh = false): Promise<{
     )} | Coverage: ${(topicCoverage * 100).toFixed(0)}%`
   );
 
-  return {
+  const output = {
     newsletter: result.newsletter,
     evaluation: {
       score: result.score,
@@ -414,4 +487,11 @@ export async function runMultiAgentNewsletter(forceRefresh = false): Promise<{
       shouldSend: result.shouldSend, 
     },
   };
+
+  // Cache for this process lifetime (helps when sending to many users with same prefs)
+  try {
+    resultCache.set(cacheKey, output);
+  } catch {}
+
+  return output;
 }

@@ -176,12 +176,17 @@ export const runtime = "nodejs";
 const VALID_TOPICS = [
   "ai_research",
   "ai_industry",
-  "enterprise_software",
   "cybersecurity",
-  "semiconductors",
   "energy",
   "geopolitics",
   "india_ai",
+  "semiconductors",
+  "enterprise_software",
+  "developer_tools",
+  "tech_jobs",
+  "open_source_ai",
+  "robotics",
+  "india_impact_synthesis",
 ];
 
 export async function POST(req: Request) {
@@ -192,15 +197,16 @@ export async function POST(req: Request) {
       return Response.json({ error: "Invalid email" }, { status: 400 });
     }
 
+    const normalizedEmail = email.trim().toLowerCase();
     let selectedTopics = topics;
 
     if (!selectedTopics || selectedTopics.length === 0) {
       selectedTopics = ["ai_research", "ai_industry"];
     }
 
-    if (selectedTopics.length > 5) {
+    if (selectedTopics.length > 3) {
       return Response.json(
-        { error: "Max 5 topics allowed" },
+        { error: "Max 3 topics allowed" },
         { status: 400 }
       );
     }
@@ -213,16 +219,18 @@ export async function POST(req: Request) {
     const collection = client.db("ai_newsletter").collection("subscribers");
 
     // 🔥 CHECK IF USER EXISTS
-    const existingUser = await collection.findOne({ email });
+    const existingUser = await collection.findOne({ email: normalizedEmail });
 
     await collection.updateOne(
-      { email },
+      { email: normalizedEmail },
       {
         $set: {
-          email,
+          email: normalizedEmail,
           preferences: {
             topics: selectedTopics,
           },
+          active: true,
+          unsubscribedAt: null,
           updatedAt: new Date(),
         },
         $setOnInsert: {
@@ -232,8 +240,9 @@ export async function POST(req: Request) {
       { upsert: true }
     );
 
-    // 🔥 SEND WELCOME EMAIL ONLY IF NEW USER
-    if (!existingUser) {
+    const shouldSendWelcome = !existingUser || existingUser.active === false;
+
+    if (shouldSendWelcome) {
       try {
         await sendWelcomeEmail(email);
         console.log(`[Subscribe] Welcome email sent to ${email}`);
@@ -262,6 +271,8 @@ export async function PUT(req: Request) {
       return Response.json({ error: "Email required" }, { status: 400 });
     }
 
+    const normalizedEmail = email.trim().toLowerCase();
+
     if (!topics || topics.length === 0) {
       return Response.json(
         { error: "Select at least 1 topic" },
@@ -269,9 +280,9 @@ export async function PUT(req: Request) {
       );
     }
 
-    if (topics.length > 5) {
+    if (topics.length > 3) {
       return Response.json(
-        { error: "Max 5 topics allowed" },
+        { error: "Max 3 topics allowed" },
         { status: 400 }
       );
     }
@@ -284,7 +295,7 @@ export async function PUT(req: Request) {
     const collection = client.db("ai_newsletter").collection("subscribers");
 
     await collection.updateOne(
-      { email },
+      { email: normalizedEmail },
       {
         $set: {
           "preferences.topics": filteredTopics,
@@ -306,14 +317,25 @@ export async function DELETE(req: Request) {
   try {
     const { email } = await req.json();
 
-    if (!email) {
-      return Response.json({ error: "Email required" }, { status: 400 });
+    if (!email || !email.includes("@")) {
+      return Response.json({ error: "Valid email required" }, { status: 400 });
     }
+
+    const normalizedEmail = email.trim().toLowerCase();
 
     await client.connect();
     const collection = client.db("ai_newsletter").collection("subscribers");
 
-    await collection.deleteOne({ email });
+    await collection.updateOne(
+      { email: normalizedEmail },
+      {
+        $set: {
+          active: false,
+          unsubscribedAt: new Date(),
+          updatedAt: new Date(),
+        },
+      }
+    );
 
     return Response.json({ message: "Unsubscribed successfully" });
 

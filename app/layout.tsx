@@ -27,7 +27,14 @@ export default function RootLayout({
       lang="en"
       className={`${geistSans.variable} ${geistMono.variable} h-full antialiased`}
     >
-      <body className="min-h-full flex flex-col">{children}</body>
+      <body className="min-h-full flex flex-col">
+        <header className="w-full bg-white border-b border-gray-100">
+          <div className="max-w-6xl mx-auto px-6 py-3 flex items-center justify-end">
+            <a href="/unsubscribe" className="text-sm text-gray-600 hover:text-gray-800">Unsubscribe</a>
+          </div>
+        </header>
+        {children}
+      </body>
     </html>
   );
 }

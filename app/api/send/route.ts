@@ -88,7 +88,7 @@
 
 
 import { MongoClient } from "mongodb";
-import { sendNewsletter } from "@/app/lib/mailer";
+import { createUnsubscribeToken, sendNewsletter } from "@/app/lib/mailer";
 import { runMultiAgentNewsletter } from "@/app/lib/langchain/agents/orchestrator";
 
 const client = new MongoClient(process.env.MONGODB_URI!);
@@ -100,11 +100,13 @@ export async function POST(req: Request) {
     await client.connect();
     const collection = client.db("ai_newsletter").collection("subscribers");
 
-    const subscribers = await collection.find({}).toArray();
+    const subscribers = await collection
+      .find({ active: { $ne: false } })
+      .toArray();
 
     if (subscribers.length === 0) {
       return Response.json(
-        { error: "No subscribers found." },
+        { error: "No active subscribers found." },
         { status: 400 }
       );
     }
@@ -128,10 +130,20 @@ export async function POST(req: Request) {
         const readTime = Math.max(1, Math.round(wordCount / 170));
 
         // 🔥 SEND PER USER
+        const baseUrl = process.env.NEXT_PUBLIC_BASE_URL?.startsWith("http")
+          ? process.env.NEXT_PUBLIC_BASE_URL
+          : `https://${process.env.NEXT_PUBLIC_BASE_URL || "localhost:3000"}`;
+        const token = createUnsubscribeToken(user.email);
+        const unsubscribeUrl = `${baseUrl}/unsubscribe?token=${encodeURIComponent(
+          token
+        )}`;
+
         await sendNewsletter(
           [user.email],
           result.newsletter,
-          readTime
+          readTime,
+          unsubscribeUrl,
+          unsubscribeUrl
         );
 
         console.log(
